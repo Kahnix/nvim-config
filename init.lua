@@ -36,7 +36,16 @@ vim.keymap.set("n", "<leader>q", vim.diagnostic.setloclist, { desc = "Open diagn
 vim.keymap.set("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
 vim.keymap.set("n", "<C-s>", ":w<CR>")
 vim.keymap.set("n", "<C-h>", "<C-w><C-h>", { desc = "Move focus to the left window" })
-vim.keymap.set("n", "<C-l>", "<C-w><C-l>", { desc = "Move focus to the right window" })
+-- Neovim 0.13 uses <C-l> to clear multicursors, but window navigation wants the
+-- same key; clear cursors when present, otherwise move focus right.
+vim.keymap.set("n", "<C-l>", function()
+	local mc_ns = vim.api.nvim_create_namespace("nvim.multicursor")
+	if #vim.api.nvim_buf_get_extmarks(0, mc_ns, 0, -1, { limit = 1 }) > 0 then
+		vim.api.nvim_buf_clear_namespace(0, mc_ns, 0, -1)
+	else
+		vim.cmd("wincmd l")
+	end
+end, { desc = "Clear multicursors, else move focus right" })
 vim.keymap.set("n", "<C-j>", "<C-w><C-j>", { desc = "Move focus to the lower window" })
 vim.keymap.set("n", "<C-k>", "<C-w><C-k>", { desc = "Move focus to the upper window" })
 
@@ -134,6 +143,7 @@ require("lazy").setup({
 				{ "<leader>g", group = "[G]itHub" },
 				{ "<leader>h", group = "Git [H]unk", mode = { "n", "v" } },
 				{ "<leader>o", group = "[O]bsidian", mode = { "n", "v" } },
+				{ "s", group = "[S]urround", mode = { "n", "x" } },
 			},
 		},
 	},
@@ -370,6 +380,10 @@ require("lazy").setup({
 				if vim.bo[bufnr].filetype == "c" or vim.bo[bufnr].filetype == "cpp" then
 					return nil
 				end
+				-- markdownlint --fix on save is toggled with <leader>tm (see plugins/lint.lua).
+				if vim.bo[bufnr].filetype == "markdown" and vim.g.markdownlint_enabled == false then
+					return nil
+				end
 				return { timeout_ms = 500, lsp_format = "fallback" }
 			end,
 			formatters = {
@@ -379,6 +393,7 @@ require("lazy").setup({
 			},
 			formatters_by_ft = {
 				lua = { "stylua" },
+				dart = { "dart_format" },
 				javascript = { "biome", "oxfmt", "prettier", stop_after_first = true },
 				javascriptreact = { "biome", "oxfmt", "prettier", stop_after_first = true },
 				typescript = { "biome", "oxfmt", "prettier", stop_after_first = true },
@@ -387,6 +402,7 @@ require("lazy").setup({
 				jsonc = { "biome", "oxfmt", "prettier", stop_after_first = true },
 				go = { "goimports", "gofumpt" },
 				nix = { "nixfmt" },
+				markdown = { "markdownlint" },
 			},
 		},
 	},
@@ -443,6 +459,8 @@ require("lazy").setup({
 		"echasnovski/mini.nvim",
 		config = function()
 			require("mini.ai").setup({ n_lines = 500 })
+			-- Free `s` from built-in substitute (use `cl` instead) so mini.surround never times out into insert mode.
+			vim.keymap.set({ "n", "x" }, "s", "<Nop>")
 			require("mini.surround").setup()
 
 			local starter = require("mini.starter")
@@ -488,6 +506,7 @@ require("lazy").setup({
 				"bash",
 				"c",
 				"cpp",
+				"dart",
 				"go",
 				"rust",
 				"typescript",
