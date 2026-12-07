@@ -48,6 +48,45 @@ vim.keymap.set("n", "<C-l>", function()
 end, { desc = "Clear multicursors, else move focus right" })
 vim.keymap.set("n", "<C-j>", "<C-w><C-j>", { desc = "Move focus to the lower window" })
 vim.keymap.set("n", "<C-k>", "<C-w><C-k>", { desc = "Move focus to the upper window" })
+-- Ctrl+D like VS Code/Zed: add the next occurrence of the word under the cursor
+-- as a multicursor (shadows the default half-page-down scroll; "zq*" adds all).
+vim.keymap.set("n", "<C-d>", function()
+	local word = vim.fn.expand("<cword>")
+	if word == "" then
+		return
+	end
+	local mc_ns = vim.api.nvim_create_namespace("nvim.multicursor")
+	local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+	row = row - 1
+	local pat = "\\V\\<" .. vim.fn.escape(word, "\\") .. "\\>"
+	local matches = vim.fn.matchbufline("%", pat, 1, "$")
+
+	local taken = {}
+	for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, mc_ns, 0, -1)) do
+		taken[m[2] .. ":" .. m[3]] = true
+	end
+	for _, m in ipairs(matches) do
+		local r, c = m.lnum - 1, m.byteidx
+		if r == row and col >= c and col < c + #word then
+			taken[r .. ":" .. c] = true -- cursor may sit mid-word
+		end
+	end
+
+	local function place(after)
+		for _, m in ipairs(matches) do
+			local r, c = m.lnum - 1, m.byteidx
+			if not taken[r .. ":" .. c] and (not after or r > row or (r == row and c > col)) then
+				taken[r .. ":" .. c] = true
+				vim.api.nvim_buf_set_extmark(0, mc_ns, r, c, {})
+				return true
+			end
+		end
+	end
+
+	if not place(true) then
+		place(false) -- wrap to the top when nothing is left below
+	end
+end, { desc = "Add next occurrence as multicursor" })
 
 vim.api.nvim_create_autocmd("TextYankPost", {
 	desc = "Highlight when yanking (copying) text",
