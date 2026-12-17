@@ -131,6 +131,9 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 			"NormalNC",
 			"NormalFloat",
 			"FloatBorder",
+			"Pmenu",
+			"PmenuKind",
+			"PmenuExtra",
 			"SignColumn",
 			"FoldColumn",
 			"EndOfBuffer",
@@ -148,6 +151,16 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 			local hl = vim.api.nvim_get_hl(0, { name = name, link = false })
 			hl.bg = nil
 			vim.api.nvim_set_hl(0, name, hl)
+		end
+
+		-- Keep blink.cmp borders and separators subtle and transparent like FloatBorder.
+		for _, name in ipairs({
+			"BlinkCmpMenuBorder",
+			"BlinkCmpDocBorder",
+			"BlinkCmpDocSeparator",
+			"BlinkCmpSignatureHelpBorder",
+		}) do
+			vim.api.nvim_set_hl(0, name, { link = "FloatBorder" })
 		end
 	end,
 })
@@ -470,7 +483,103 @@ require("lazy").setup({
 			keymap = { preset = "default" },
 			appearance = { nerd_font_variant = "mono" },
 			completion = {
-				documentation = { auto_show = false, auto_show_delay_ms = 500 },
+				menu = { border = "rounded" },
+				documentation = {
+					auto_show = false,
+					auto_show_delay_ms = 500,
+					-- Format detail + documentation as Markdown so render-markdown.nvim
+					-- gives completion descriptions the same treatment as `K` hover.
+					draw = function(opts)
+						local buf = opts.window:get_buf()
+						local item = opts.item
+
+						local function trim_blank(tbl)
+							while #tbl > 0 and tbl[1]:match("^%s*$") do
+								table.remove(tbl, 1)
+							end
+							while #tbl > 0 and tbl[#tbl]:match("^%s*$") do
+								table.remove(tbl)
+							end
+							return tbl
+						end
+
+						local lines = {}
+						if type(item.detail) == "string" then
+							local detail = trim_blank(vim.split(item.detail:gsub("\r\n", "\n"), "\n", { plain = true }))
+							if #detail > 0 then
+								if detail[1]:match("^%s*```") or detail[1]:match("^%s*~~~") then
+									vim.list_extend(lines, detail)
+								else
+									local max_ticks = 2
+									for _, line in ipairs(detail) do
+										for ticks in line:gmatch("`+") do
+											max_ticks = math.max(max_ticks, #ticks)
+										end
+									end
+									local fence = string.rep("`", max_ticks + 1)
+									local lang = vim.treesitter.language.get_lang(vim.bo.filetype) or vim.bo.filetype
+									if lang == "markdown" then
+										lang = ""
+									end
+									table.insert(lines, fence .. lang)
+									vim.list_extend(lines, detail)
+									table.insert(lines, fence)
+								end
+							end
+						end
+
+						local doc_lines = {}
+						if type(item.documentation) == "string" or type(item.documentation) == "table" then
+							local doc = item.documentation
+							if type(doc) == "string" then
+								doc = { kind = "plaintext", value = doc }
+							end
+							vim.lsp.util.convert_input_to_markdown_lines(doc, doc_lines)
+							trim_blank(doc_lines)
+						end
+
+						if #lines > 0 and #doc_lines > 0 then
+							local stripped = doc_lines[1]:gsub("%s+", "")
+							if
+								#stripped >= 3
+								and (stripped:match("^%-+$") or stripped:match("^%*+$") or stripped:match("^_+$"))
+							then
+								table.remove(doc_lines, 1)
+								trim_blank(doc_lines)
+							end
+							if #doc_lines > 0 then
+								table.insert(lines, "---")
+							end
+						end
+						vim.list_extend(lines, doc_lines)
+
+						vim.api.nvim_buf_set_lines(buf, 0, -1, true, lines)
+						vim.api.nvim_buf_clear_namespace(
+							buf,
+							require("blink.cmp.config").appearance.highlight_ns,
+							0,
+							-1
+						)
+
+						vim.schedule(function()
+							local win = opts.window:get_win()
+							if not win or not vim.api.nvim_win_is_valid(win) or not vim.api.nvim_buf_is_valid(buf) then
+								return
+							end
+							local ok, rm = pcall(require, "render-markdown")
+							if ok then
+								rm.render({ buf = buf, win = win, force = true })
+							end
+						end)
+					end,
+					window = {
+						border = "rounded",
+						max_width = 80,
+						max_height = 25,
+						-- blink's scrollbar counts concealed fence lines as overflow, drawing a phantom thumb over the border.
+						scrollbar = false,
+					},
+				},
 			},
 			sources = {
 				default = { "lsp", "path", "snippets", "lazydev" },
@@ -480,7 +589,10 @@ require("lazy").setup({
 			},
 			snippets = { preset = "luasnip" },
 			fuzzy = { implementation = "lua" },
-			signature = { enabled = true },
+			signature = {
+				enabled = true,
+				window = { border = "rounded" },
+			},
 		},
 	},
 
